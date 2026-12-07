@@ -93,7 +93,8 @@ export function resolveScope(doc:Normalized,part:Clause,dictionary:Lexicon,
   const choices=chooseRoad(direct,context);
   if(choices.length>1) return fail('road-ambiguous',choices.map(x=>x.id).sort(order));
   const near=previous && previous.paragraph===part.paragraph && part.index-previous.clause===1 ? previous:null;
-  const reconnect=/^(?:该段|上述路段|此处|其余|剩余|随后|仍|同一方向)/u.test(part.text);
+  const oppositeMark=/另一侧|另一边|另一方向|对向|对面/u.test(part.text);
+  const reconnect=/^(?:该段|上述路段|此处|其余|剩余|随后|仍|同一方向)/u.test(part.text)||oppositeMark;
   const road=choices[0]??(near && reconnect?near.road:undefined);
   if(!road) return fail('scope-unset',[]);
   const dirs=hits(part.text,road.directions.map(value=>({value,aliases:value.aliases})));
@@ -103,7 +104,13 @@ export function resolveScope(doc:Normalized,part:Clause,dictionary:Lexicon,
     return fail('direction-ambiguous',mentioned.map(row=>row.id));
   }
   const inherited=!choices.length && Boolean(near) && !both;
-  const direction=mentioned[0]??(inherited?near!.direction:null);
+  let direction=mentioned[0]??(inherited?near!.direction:null);
+  // 明确只说“另一侧/对向”时翻转到先行方向的唯一对向；道路、车道、车型仍按 sameScope 继承。
+  if(inherited && oppositeMark && !mentioned.length && near?.direction) {
+    const siblings=road.directions.filter(item=>item.id!==near.direction!.id);
+    if(siblings.length!==1) return fail('direction-ambiguous',road.directions.map(row=>row.id));
+    direction=siblings[0];
+  }
   const sameScope=inherited && (!mentioned.length || mentioned[0].id===near!.direction?.id);
   const list=both ? road.directions:direction?[direction]:road.directions.length===1?road.directions:[];
   if(!list.length) return fail('direction-ambiguous',road.directions.map(row=>row.id));

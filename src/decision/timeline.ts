@@ -1,4 +1,5 @@
 import type { Document,Lexicon } from '../contract/corpus.js';
+import { receivedAt } from '../contract/corpus.js';
 import type { Claim,Motion } from '../meaning/extract.js';
 import type { Scope } from '../meaning/scope.js';
 import { contains,intersect } from '../meaning/time.js';
@@ -124,9 +125,19 @@ export class Ledger {
     }
   }
 
+  /** 该声明在 knownAt 时刻是否已进入核对台：源文档已接收，且跨文档承接的先行原文也已接收。 */
+  private visible(row:Entry,knownAt:string):boolean {
+    const source=this.docs.get(row.claim.source)!;
+    if(receivedAt(source)>knownAt) return false;
+    return (row.claim.thread?.dependsOn??[]).every(id=>{
+      const dependency=this.docs.get(id);
+      return Boolean(dependency)&&receivedAt(dependency!)<=knownAt;
+    });
+  }
+
   slices(cell:Cell,range:Interval,knownAt:string):Slice[] {
     requireInput(range.from<range.to,'time','查询时间必须递增');
-    const known=(this.entries.get(cellId(cell))??[]).filter(row=>this.docs.get(row.claim.source)!.published<=knownAt
+    const known=(this.entries.get(cellId(cell))??[]).filter(row=>this.visible(row,knownAt)
       && intersect(row.claim.period,range));
     if(!known.length) return [{...range,...choose([],range.from,this.origins)}];
     const markers=new Set([range.from,range.to]);
@@ -160,11 +171,18 @@ export class Ledger {
     return {scope,range,knownAt,outcomes,count,milliseconds};
   }
 
-  evidence(id:string) {
+  evidence(id:string):{
+    claim:Claim;
+    source:{id:string;channel:string;published:string;received:string;kind:Document['kind']};
+    origins:ReturnType<OriginIndex['ancestry']>;
+    thread:{link:NonNullable<Claim['thread']>;antecedent:ReturnType<Ledger['evidence']>|null}|null;
+  } {
     const claim=this.byClaim.get(id);
     requireInput(claim,'claim','找不到该声明 '+id);
     const source=this.docs.get(claim.source)!;
+    const thread=claim.thread?{link:claim.thread,antecedent:this.byClaim.has(claim.thread.antecedentClaim)
+      ?this.evidence(claim.thread.antecedentClaim):null}:null;
     return {claim,source:{id:source.id,channel:source.channel,published:source.published,
-      kind:source.kind},origins:this.origins.ancestry(source.id)};
+      received:receivedAt(source),kind:source.kind},origins:this.origins.ancestry(source.id),thread};
   }
 }

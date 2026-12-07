@@ -9,12 +9,13 @@ import { packet,renderPacket } from './evidence/packet.js';
 import { aliasCatalog,nameEvidence } from './analysis/aliases.js';
 import { lstatSync,readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { corpus,document,instant,type Corpus } from './contract/corpus.js';
+import { corpus,document,instant,receivedAt,type Corpus } from './contract/corpus.js';
 import { compareDrafts,distinctFindingSummary,index,review } from './decision/editorial.js';
 import { Archive,digest,canonical } from './evidence/archive.js';
 import { conflictGroups,statusChanges,uncertainty } from './analysis/conflicts.js';
 import { benchmark,documentAt,labels } from './analysis/bench.js';
 import { compareWording,justify } from './analysis/wording.js';
+import { replayFeed } from './analysis/replay.js';
 import { id,integer,list,order,requireInput } from './text/spans.js';
 import type { Scope } from './meaning/scope.js';
 
@@ -36,6 +37,8 @@ const table={
   sources:'--data FILE --doc ID',
   known:'--data FILE --known UTC',
   survey:'--data FILE',
+  threads:'--data FILE [--known UTC] [--doc ID]',
+  'feed-replay':'--data FILE --from UTC --to UTC [--road ID --direction ID --lane N --vehicle ID]',
   range:'--data FILE --road ID --direction ID --from UTC --to UTC --known UTC [--lane N --vehicle ID]',
   conflicts:'--data FILE --road ID --direction ID --from UTC --to UTC --known UTC [--lane N --vehicle ID]',
   uncertainty:'--data FILE --road ID --from UTC --to UTC --known UTC',
@@ -49,6 +52,12 @@ const table={
   replay:'--archive DIR --name ID [--data FILE]',
   list:'--archive DIR',
 } as const;
+
+/** 新承接能力的命令别名，方便不同入口调用同一套核对逻辑。 */
+const commandAliases:Record<string,keyof typeof table>={
+  thread:'threads',continuations:'threads',continuation:'threads','followups':'threads',
+  feed:'feed-replay','replay-feed':'feed-replay',inbox:'feed-replay',
+};
 
 const str={type:'string'} as const;
 const flags={
@@ -125,8 +134,9 @@ export function execute(argv:string[]) {
   const parsed=parseArgs({args:argv,options:flags,strict:true,allowPositionals:true});
   if(!argv.length || parsed.values.help || parsed.positionals[0]==='help') return help();
   requireInput(parsed.positionals.length===1,'command','每次指定一项命令');
-  const name=parsed.positionals[0] as keyof typeof table;
-  requireInput(Object.hasOwn(table,name),'command','未知命令 '+name);
+  const requested=parsed.positionals[0];
+  const name=(commandAliases[requested]??requested) as keyof typeof table;
+  requireInput(Object.hasOwn(table,name),'command','未知命令 '+requested);
   const accepted=new Set((table[name].match(/--[a-z]+/g)??[]).map(x=>x.slice(2)));
   for(const key of Object.keys(parsed.values)) requireInput(accepted.has(key),key,'该命令不接受此参数');
   const c=new Command(parsed.values);
@@ -144,6 +154,22 @@ export function execute(argv:string[]) {
   }
   if(name==='wording') return justify(c.doc(input),input.lexicon);
   if(name==='known') return documentAt(input,c.need('known'));
+  if(name==='threads') {
+    const at=c.args.known===undefined?undefined:c.known();
+    const view=at===undefined?input:corpus({lexicon:input.lexicon,
+      documents:input.documents.filter(doc=>receivedAt(doc)<=at)});
+    const analysis=index(view);
+    const docFilter=c.args.doc===undefined?undefined:c.doc(input).id;
+    const bindings=docFilter===undefined?analysis.threads:analysis.threads.filter(row=>row.source===docFilter);
+    const counts={bound:0,ambiguous:0,pending:0,unresolved:0};
+    for(const binding of bindings) counts[binding.status]++;
+    return {knownAt:at??null,counts,bindings};
+  }
+  if(name==='feed-replay') {
+    const window=c.range();
+    const scopes=c.args.road===undefined?undefined:[c.scope()];
+    return replayFeed(input,window,scopes);
+  }
   if(name==='rewrite') return compareWording(c.draft('draft'),c.draft('other'),input.lexicon);
   if(name==='check-labels') return benchmark(input,labels(json(c.need('labels')),input));
   if(name==='quality') return extractionQuality(input);
@@ -190,10 +216,14 @@ export function execute(argv:string[]) {
     const bySource=input.documents.map(document=>{
       const origin=analysis.ledger.origins.resolve(document.id);
       const result=analysis.extracted.find(row=>row.source===document.id)!;
-      return {id:document.id,kind:document.kind,interpretation:origin.interpretation,
+      return {id:document.id,kind:document.kind,channel:document.channel,
+        published:document.published,received:receivedAt(document),
+        continuation:document.continues,
+        interpretation:origin.interpretation,
         claims:result.claims.length,issues:result.issues.map(row=>row.reason).sort(order),problems:origin.problems};
     });
-    return {hash:digest(canonical(input)),documents:bySource,claimCount:analysis.claims.length,issues:analysis.issues.length};
+    return {hash:digest(canonical(input)),documents:bySource,claimCount:analysis.claims.length,
+      issues:analysis.issues.length,threads:analysis.threads};
   }
   if(name==='range') return analysis.ledger.coverage(c.scope(),c.range(),c.known());
   if(name==='conflicts') return conflictGroups(analysis.ledger,c.scope(),c.range(),c.known());

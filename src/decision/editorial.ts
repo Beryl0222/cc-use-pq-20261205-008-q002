@@ -1,5 +1,6 @@
 import type { Corpus,Document } from '../contract/corpus.js';
 import { extract,type Claim,type ExtractionIssue } from '../meaning/extract.js';
+import { applyThreadAdditions,resolveThreads,type ThreadBinding } from '../meaning/threads.js';
 import { expandScope,Ledger,type Cell,type Outcome,type Slice,cellId } from './timeline.js';
 import { order,requireInput,type Span } from '../text/spans.js';
 
@@ -26,9 +27,12 @@ export interface Publication {
 
 export function index(corpus:Corpus) {
   const extracted=corpus.documents.map(doc=>extract(doc,corpus.lexicon));
+  const threads=resolveThreads(corpus,extracted);
+  applyThreadAdditions(extracted,threads);
   const claims=extracted.flatMap(item=>item.claims);
   const issues=extracted.flatMap(item=>item.issues);
-  return {extracted,claims,issues,ledger:new Ledger(corpus.lexicon,corpus.documents,claims)};
+  return {extracted,claims,issues,ledger:new Ledger(corpus.lexicon,corpus.documents,claims),
+    threads:threads.bindings as ThreadBinding[]};
 }
 
 function kindFor(expected:Claim['state'],actual:Outcome):Finding|null {

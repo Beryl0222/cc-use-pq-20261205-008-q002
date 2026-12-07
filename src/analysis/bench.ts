@@ -1,4 +1,4 @@
-import { instant,type Corpus,type Document } from '../contract/corpus.js';
+import { instant,receivedAt,type Corpus,type Document } from '../contract/corpus.js';
 import type { Claim,Motion,Modality } from '../meaning/extract.js';
 import { cellId,expandScope,type Cell } from '../decision/timeline.js';
 import { id,list,order,record,requireInput,string } from '../text/spans.js';
@@ -85,12 +85,13 @@ export function benchmark(input:Corpus,expected:Label[]) {
 
 export function documentAt(input:Corpus, moment:unknown) {
   const at=instant(moment,'knownAt');
-  const available=input.documents.filter(doc=>doc.published<=at);
+  const available=input.documents.filter(doc=>receivedAt(doc)<=at);
   const absent=input.documents.length-available.length;
   requireInput(available.length,'knownAt','该时刻没有已到达的资料');
   const outcome=index({...input,documents:available});
   const byState={asserted:0,planned:0,quoted:0,uncertain:0};
   for(const row of outcome.claims) byState[row.modality]++;
-  return {knownAt:at,sources:available.length,notYetReceived:absent,byState,
-    issues:outcome.issues,origins:outcome.ledger.origins.report()};
+  return {knownAt:at,sources:available.length,notYetReceived:absent,
+    received:input.documents.map(doc=>({id:doc.id,published:doc.published,received:receivedAt(doc),arrived:receivedAt(doc)<=at})),
+    byState,issues:outcome.issues,origins:outcome.ledger.origins.report()};
 }

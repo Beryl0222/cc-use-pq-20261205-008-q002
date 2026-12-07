@@ -6,6 +6,17 @@ import { periodFor,type Period } from './time.js';
 export type Motion='open'|'closed';
 export type Modality='asserted'|'planned'|'quoted'|'uncertain';
 
+export interface ThreadLink {
+  /** 跨文档承接所选定的先行通告编号。 */
+  antecedent:string;
+  /** 先行通告中提供范围的声明编号。 */
+  antecedentClaim:string;
+  /** same=沿用原方向；opposite=只改方向（“另一侧/对向”），其余限定继承。 */
+  transform:'same'|'opposite';
+  /** 该声明在哪个时刻才可见：源文档与先行文档都入库后才能成立。 */
+  dependsOn:string[];
+}
+
 export interface Claim {
   id:string;
   source:string;
@@ -17,6 +28,8 @@ export interface Claim {
   statement:Span;
   trigger:Span;
   scopeEvidence:Span[];
+  /** 由跨文档承接解析补出的声明，记录其先行词链。 */
+  thread?:ThreadLink;
 }
 
 export interface ExtractionIssue {
@@ -34,7 +47,7 @@ export interface Extraction {
   issues:ExtractionIssue[];
 }
 
-interface Trigger{
+export interface Trigger{
   from:number;
   to:number;
   state:Motion;
@@ -48,7 +61,7 @@ const patterns:{state:Motion;keys:string[]}[]=[
     '允许通行','允许驶入','继续开放','正常通行','恢复单道','单道通行','保持开放','仍开放','放行','开放']},
 ];
 
-function triggers(value:string):Trigger[] {
+export function triggers(value:string):Trigger[] {
   const all:Trigger[]=[];
   for(const group of patterns) {
     for(const word of group.keys) {
@@ -66,7 +79,7 @@ function triggers(value:string):Trigger[] {
   return kept.sort((a,b)=>a.from-b.from);
 }
 
-function mode(doc:Normalized,part:Clause,target:Trigger,source:Document):Modality {
+export function mode(doc:Normalized,part:Clause,target:Trigger,source:Document):Modality {
   const absolute=part.from+target.from;
   if(quoteRanges(doc).some(q=>q.from<=absolute&&absolute<q.to)) return 'quoted';
   if(source.kind==='relay' && !source.refersTo.length) return 'quoted';
@@ -76,14 +89,14 @@ function mode(doc:Normalized,part:Clause,target:Trigger,source:Document):Modalit
   return 'asserted';
 }
 
-function negated(part:Clause,target:Trigger):boolean {
+export function negated(part:Clause,target:Trigger):boolean {
   const before=part.text.slice(Math.max(0,target.from-28),target.from);
   if(/(?:并非|不是|误传|否认)(?:\s|已|经|即将|全面|已经)*$/u.test(before)) return true;
   if(/(?:不得以|不能认为|不能确认|未经证实)[^;]{0,20}$/u.test(before)) return true;
   return false;
 }
 
-function signalConflict(marks:Trigger[],part:Clause):boolean {
+export function signalConflict(marks:Trigger[],part:Clause):boolean {
   if(marks.length<2) return false;
   if(new Set(marks.map(row=>row.state)).size>1) return true;
   const last=marks.at(-1)!;

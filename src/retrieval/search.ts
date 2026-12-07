@@ -1,4 +1,5 @@
 import type { Document } from '../contract/corpus.js';
+import { receivedAt } from '../contract/corpus.js';
 import type { Claim } from '../meaning/extract.js';
 import { clauses,integer,normalize,order,requireInput,type Span } from '../text/spans.js';
 import { frequencies,importance,matchedSpan,queryTerms,rareTerms,terms,type Frequency } from './terms.js';
@@ -28,7 +29,7 @@ function accepts(claim:Claim,options:SearchOptions) {
 }
 
 function candidate(row:Row,options:SearchOptions) {
-  if(row.document.published>options.knownAt) return false;
+  if(receivedAt(row.document)>options.knownAt) return false;
   if(!options.road&&!options.direction&&!options.onlyAssertions) return true;
   return row.claims.some(item=>accepts(item,options));
 }
@@ -114,7 +115,7 @@ export class TextIndex {
 
   vocabulary(knownAt:string,limit:number) {
     integer(limit,'limit',1,60);
-    const selected=this.rows.filter(row=>row.document.published<=knownAt);
+    const selected=this.rows.filter(row=>receivedAt(row.document)<=knownAt);
     const frequency=new Map<string,number>();
     for(const row of selected) {
       for(const key of row.counts.keys()) frequency.set(key,(frequency.get(key)??0)+1);

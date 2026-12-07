@@ -36,8 +36,17 @@ export interface Document {
   text:string;
   refersTo:string[];
   supersedes:string[];
+  /** 入库（被核对台接收）时刻；缺省与 published 相同，保证旧语料行为不变。 */
+  received?:string;
+  /** 显式声明本条短句承接、补充的既有通告编号（跨文档承接链）。 */
+  continues:string[];
   area?:string;
   roadHint?:string;
+}
+
+/** 资料在核对台“当时是否已可见”所依据的时刻：优先入库时刻，否则用发布时刻。 */
+export function receivedAt(doc:Document):string {
+  return doc.received ?? doc.published;
 }
 
 export interface Corpus {
@@ -110,16 +119,23 @@ export function document(value:unknown,path='document'):Document {
   const v=record(value,path);
   const allowed=['authority','observer','relay','draft'];
   requireInput(typeof v.kind==='string' && allowed.includes(v.kind),path+'.kind','来源类型不合法');
+  // 接收时刻允许使用 received / receivedAt / ingestedAt 等常见入库字段名。
+  const receivedRaw=v.received ?? v.receivedAt ?? v.ingestedAt ?? v.arrivedAt;
+  const received=receivedRaw===undefined?undefined:instant(receivedRaw,path+'.received');
+  // 补充承接关系的主字段为 continues，兼容 supplements / continuesFrom / follows。
+  const continuesRaw=v.continues ?? v.supplements ?? v.continuesFrom ?? v.follows ?? [];
   const result:Document={
     id:id(v.id,path+'.id'),channel:id(v.channel,path+'.channel'),kind:v.kind as SourceKind,
     published:instant(v.published,path+'.published'),offset:integer(v.offset??480,path+'.offset',-720,840),
     text:string(v.text,path+'.text',1,16000),
     refersTo:ids(v.refersTo,path+'.refersTo'),supersedes:ids(v.supersedes,path+'.supersedes'),
+    continues:ids(continuesRaw,path+'.continues'),
   };
+  if(received!==undefined) result.received=received;
   if(v.area!==undefined) result.area=id(v.area,path+'.area');
   if(v.roadHint!==undefined) result.roadHint=id(v.roadHint,path+'.roadHint');
-  requireInput(result.kind!=='draft' || (!result.refersTo.length && !result.supersedes.length),path,'公开草稿不能代替原始来源');
-  requireInput(!result.refersTo.includes(result.id)&&!result.supersedes.includes(result.id),path,'文档不能引用自身');
+  requireInput(result.kind!=='draft' || (!result.refersTo.length && !result.supersedes.length && !result.continues.length),path,'公开草稿不能代替原始来源或承接原始通告');
+  requireInput(!result.refersTo.includes(result.id)&&!result.supersedes.includes(result.id)&&!result.continues.includes(result.id),path,'文档不能引用自身');
   return result;
 }
 
